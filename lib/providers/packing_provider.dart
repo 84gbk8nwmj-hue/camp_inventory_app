@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../db/app_database.dart';
@@ -238,13 +239,55 @@ class PackingState {
 }
 
 class PackingNotifier extends Notifier<PackingState> {
+  static const _packingSetOrderKey = 'packing_set_order';
+
   AppDatabase get _db => ref.read(appDatabaseProvider);
 
   @override
   PackingState build() => const PackingState();
 
+  List<PackingSet> _applySetOrder(List<PackingSet> sets, String? rawOrder) {
+    if (rawOrder == null || rawOrder.isEmpty) return sets;
+    try {
+      final decoded = jsonDecode(rawOrder);
+      if (decoded is! List) return sets;
+      final orderList = decoded.whereType<int>().toList();
+      if (orderList.isEmpty) return sets;
+
+      final orderMap = <int, int>{};
+      for (var i = 0; i < orderList.length; i++) {
+        orderMap[orderList[i]] = i;
+      }
+
+      final sorted = List<PackingSet>.from(sets);
+      sorted.sort((a, b) {
+        final orderA =
+            a.id != null && orderMap.containsKey(a.id!) ? orderMap[a.id!]! : 999999;
+        final orderB =
+            b.id != null && orderMap.containsKey(b.id!) ? orderMap[b.id!]! : 999999;
+        if (orderA != orderB) {
+          return orderA.compareTo(orderB);
+        }
+        return (a.id ?? 0).compareTo(b.id ?? 0);
+      });
+      return sorted;
+    } catch (_) {
+      return sets;
+    }
+  }
+
+  Future<void> _saveSetOrder(List<PackingSet> sets) async {
+    try {
+      final idList = sets.map((s) => s.id).whereType<int>().toList();
+      await _db.setAppSetting(_packingSetOrderKey, jsonEncode(idList));
+    } catch (_) {}
+  }
+
   Future<void> load() async {
-    final sets = await _db.getPackingSets();
+    final rawSets = await _db.getPackingSets();
+    final rawOrder = await _db.getAppSetting(_packingSetOrderKey);
+    final sets = _applySetOrder(rawSets, rawOrder);
+
     var activeId = await _db.getActivePackingSetId();
     if (activeId == null && sets.isNotEmpty) {
       activeId = sets.first.id;
@@ -297,6 +340,7 @@ class PackingNotifier extends Notifier<PackingState> {
   Future<int> createSet(String name) async {
     final id = await _db.insertPackingSet(name.trim());
     await load();
+    await _saveSetOrder(state.sets);
     await selectSet(id);
     return id;
   }
@@ -310,6 +354,7 @@ class PackingNotifier extends Notifier<PackingState> {
     await _db.deletePackingSet(id);
     final wasActive = state.activeSetId == id;
     await load();
+    await _saveSetOrder(state.sets);
     if (wasActive && state.sets.isNotEmpty) {
       await selectSet(state.sets.first.id!);
     }
@@ -318,6 +363,20 @@ class PackingNotifier extends Notifier<PackingState> {
   Future<void> duplicateSet(int sourceId, String newName) async {
     await _db.duplicatePackingSet(sourceId, newName.trim());
     await load();
+    await _saveSetOrder(state.sets);
+  }
+
+  Future<void> reorderSets(int oldIndex, int newIndex) async {
+    if (oldIndex == newIndex) return;
+    if (oldIndex < 0 || oldIndex >= state.sets.length) return;
+    if (newIndex < 0 || newIndex >= state.sets.length) return;
+
+    final items = List<PackingSet>.from(state.sets);
+    final movedItem = items.removeAt(oldIndex);
+    items.insert(newIndex, movedItem);
+
+    state = state.copyWith(sets: items);
+    await _saveSetOrder(items);
   }
 
   // --- Items ---

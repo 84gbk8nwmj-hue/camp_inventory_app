@@ -198,61 +198,89 @@ class _PackingSetsScreenState extends ConsumerState<PackingSetsScreen> {
                         ],
                       ),
                     )
-                  : ListView.builder(
+                  : ReorderableListView.builder(
+                      buildDefaultDragHandles: false,
+                      onReorderItem: (oldIndex, newIndex) {
+                        notifier.reorderSets(oldIndex, newIndex);
+                      },
                       padding: const EdgeInsets.only(bottom: 80),
                       itemCount: packing.sets.length,
                       itemBuilder: (context, index) {
                         final set = packing.sets[index];
                         final isActive = set.id == packing.activeSetId;
-                        return FutureBuilder<int>(
-                          future: notifier.itemCountForSet(set.id!),
-                          builder: (context, snap) {
-                            final count = snap.data ?? 0;
-                            return ListTile(
-                              leading: Icon(
-                                isActive
-                                    ? Icons.check_circle
-                                    : Icons.backpack_outlined,
-                                color: isActive
-                                    ? Theme.of(context).colorScheme.primary
-                                    : null,
-                              ),
-                              title: Text(set.name),
-                              subtitle: Text('$count 点'),
-                              onTap: () async {
-                                await notifier.selectSet(set.id!);
-                                if (context.mounted) {
-                                  Navigator.push(
-                                    context,
-                                    MaterialPageRoute(
-                                      builder: (_) => PackingChecklistScreen(
-                                          setId: set.id!),
+                        return Material(
+                          key: ValueKey('set_${set.id}'),
+                          color: Theme.of(context).colorScheme.surface,
+                          child: FutureBuilder<int>(
+                            future: notifier.itemCountForSet(set.id!),
+                            builder: (context, snap) {
+                              final count = snap.data ?? 0;
+                              return ListTile(
+                                leading: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    ReorderableDragStartListener(
+                                      index: index,
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                            vertical: 8, horizontal: 4),
+                                        child: Icon(
+                                          Icons.drag_indicator,
+                                          color: Theme.of(context)
+                                              .colorScheme
+                                              .onSurface
+                                              .withValues(alpha: 0.5),
+                                        ),
+                                      ),
                                     ),
-                                  );
-                                }
-                              },
-                              trailing: PopupMenuButton<String>(
-                                onSelected: (v) {
-                                  switch (v) {
-                                    case 'rename':
-                                      _renameSet(context, ref, set);
-                                    case 'duplicate':
-                                      _duplicateSet(context, ref, set);
-                                    case 'delete':
-                                      _deleteSet(context, ref, set);
+                                    const SizedBox(width: 4),
+                                    Icon(
+                                      isActive
+                                          ? Icons.check_circle
+                                          : Icons.backpack_outlined,
+                                      color: isActive
+                                          ? Theme.of(context).colorScheme.primary
+                                          : null,
+                                    ),
+                                  ],
+                                ),
+                                title: Text(set.name),
+                                subtitle: Text('$count 点'),
+                                onTap: () async {
+                                  await notifier.selectSet(set.id!);
+                                  if (context.mounted) {
+                                    Navigator.push(
+                                      context,
+                                      MaterialPageRoute(
+                                        builder: (_) => PackingChecklistScreen(
+                                            setId: set.id!),
+                                      ),
+                                    );
                                   }
                                 },
-                                itemBuilder: (_) => const [
-                                  PopupMenuItem(
-                                      value: 'rename', child: Text('名前変更')),
-                                  PopupMenuItem(
-                                      value: 'duplicate', child: Text('複製')),
-                                  PopupMenuItem(
-                                      value: 'delete', child: Text('削除')),
-                                ],
-                              ),
-                            );
-                          },
+                                trailing: PopupMenuButton<String>(
+                                  onSelected: (v) {
+                                    switch (v) {
+                                      case 'rename':
+                                        _renameSet(context, ref, set);
+                                      case 'duplicate':
+                                        _duplicateSet(context, ref, set);
+                                      case 'delete':
+                                        _deleteSet(context, ref, set);
+                                    }
+                                  },
+                                  itemBuilder: (_) => const [
+                                    PopupMenuItem(
+                                        value: 'rename', child: Text('名前変更')),
+                                    PopupMenuItem(
+                                        value: 'duplicate', child: Text('複製')),
+                                    PopupMenuItem(
+                                        value: 'delete', child: Text('削除')),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
                         );
                       },
                     ),
