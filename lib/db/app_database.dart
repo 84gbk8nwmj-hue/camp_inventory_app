@@ -38,7 +38,7 @@ class AppDatabase {
 
     return openDatabase(
       path,
-      version: 11, // 10 -> 11
+      version: 12, // 11 -> 12
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
       },
@@ -102,6 +102,12 @@ class AppDatabase {
     if (oldVersion < 11) {
       // Version 11: Gear に親子構造用の parent_id カラムを追加
       await db.execute('ALTER TABLE gear ADD COLUMN parent_id INTEGER');
+    }
+    if (oldVersion < 12) {
+      // Version 12: Gear に購入情報カラムを追加
+      await db.execute('ALTER TABLE gear ADD COLUMN purchase_date TEXT');
+      await db.execute('ALTER TABLE gear ADD COLUMN purchase_price INTEGER');
+      await db.execute('ALTER TABLE gear ADD COLUMN purchase_store TEXT');
     }
   }
 
@@ -222,6 +228,9 @@ class AppDatabase {
         weight_verified INTEGER NOT NULL DEFAULT 0,
         sort_order INTEGER NOT NULL DEFAULT 0,
         parent_id INTEGER,
+        purchase_date TEXT,
+        purchase_price INTEGER,
+        purchase_store TEXT,
         FOREIGN KEY (category_id) REFERENCES category(id)
       )
     ''');

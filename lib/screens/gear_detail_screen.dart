@@ -89,7 +89,14 @@ class GearDetailScreen extends ConsumerWidget {
                 ),
               ),
             ),
-          
+
+          if (gear.purchaseDate != null ||
+              gear.purchasePrice != null ||
+              (gear.purchaseStore?.isNotEmpty ?? false)) ...[
+            const SizedBox(height: 12),
+            _PurchaseInfoCard(gear: gear),
+          ],
+
           // 下部の余白（ジェスチャー干渉防止用）
           const SizedBox(height: 40),
         ],
@@ -283,6 +290,122 @@ class _SubInfoItem extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _PurchaseInfoCard extends StatelessWidget {
+  final Gear gear;
+  const _PurchaseInfoCard({required this.gear});
+
+  String _formatDate(DateTime date) {
+    final y = date.year.toString().padLeft(4, '0');
+    final m = date.month.toString().padLeft(2, '0');
+    final d = date.day.toString().padLeft(2, '0');
+    return '$y/$m/$d';
+  }
+
+  String _formatPrice(int price) {
+    final s = price.toString();
+    final buf = StringBuffer();
+    for (var i = 0; i < s.length; i++) {
+      if (i > 0 && (s.length - i) % 3 == 0) {
+        buf.write(',');
+      }
+      buf.write(s[i]);
+    }
+    return '¥${buf.toString()}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+
+    return Card(
+      elevation: 0,
+      margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: colorScheme.outlineVariant),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.receipt_long_outlined,
+                    size: 18, color: colorScheme.primary),
+                const SizedBox(width: 8),
+                Text(
+                  '購入情報',
+                  style: textTheme.labelLarge?.copyWith(
+                    color: colorScheme.primary,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (gear.purchaseDate != null)
+              _PurchaseRow(
+                label: '購入日',
+                value: _formatDate(gear.purchaseDate!),
+              ),
+            if (gear.purchasePrice != null)
+              _PurchaseRow(
+                label: '購入金額',
+                value: _formatPrice(gear.purchasePrice!),
+              ),
+            if (gear.purchaseStore?.isNotEmpty ?? false)
+              _PurchaseRow(
+                label: '購入先',
+                value: gear.purchaseStore!,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PurchaseRow extends StatelessWidget {
+  final String label;
+  final String value;
+
+  const _PurchaseRow({required this.label, required this.value});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 80,
+            child: Text(
+              label,
+              style: textTheme.bodySmall?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: textTheme.bodyMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

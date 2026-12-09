@@ -395,6 +395,11 @@ class DataTransferService {
         note: map['note'] as String?,
         manufacturer: map['manufacturer'] as String?,
         weightVerified: map['weightVerified'] as bool? ?? false,
+        purchaseDate: map['purchaseDate'] is String
+            ? DateTime.tryParse(map['purchaseDate'] as String)
+            : null,
+        purchasePrice: (map['purchasePrice'] as num?)?.toInt(),
+        purchaseStore: map['purchaseStore'] as String?,
       );
 
       if (gearIdByName.containsKey(name)) {

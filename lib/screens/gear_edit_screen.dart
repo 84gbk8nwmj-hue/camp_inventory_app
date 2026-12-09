@@ -25,6 +25,9 @@ class _FormSnapshot {
   final String? imageFile;
   final String? manufacturer;
   final bool weightVerified;
+  final DateTime? purchaseDate;
+  final String purchasePriceText;
+  final String purchaseStoreText;
 
   const _FormSnapshot({
     required this.name,
@@ -35,6 +38,9 @@ class _FormSnapshot {
     required this.imageFile,
     required this.manufacturer,
     required this.weightVerified,
+    required this.purchaseDate,
+    required this.purchasePriceText,
+    required this.purchaseStoreText,
   });
 
   @override
@@ -47,7 +53,10 @@ class _FormSnapshot {
         other.quantity == quantity &&
         other.imageFile == imageFile &&
         other.manufacturer == manufacturer &&
-        other.weightVerified == weightVerified;
+        other.weightVerified == weightVerified &&
+        other.purchaseDate == purchaseDate &&
+        other.purchasePriceText == purchasePriceText &&
+        other.purchaseStoreText == purchaseStoreText;
   }
 
   @override
@@ -60,6 +69,9 @@ class _FormSnapshot {
         imageFile,
         manufacturer,
         weightVerified,
+        purchaseDate,
+        purchasePriceText,
+        purchaseStoreText,
       );
 }
 
@@ -76,12 +88,15 @@ class _GearEditScreenState extends ConsumerState<GearEditScreen> {
   final _nameCtrl = TextEditingController();
   final _noteCtrl = TextEditingController();
   final _weightCtrl = TextEditingController();
+  final _purchasePriceCtrl = TextEditingController();
+  final _purchaseStoreCtrl = TextEditingController();
   final _scrollCtrl = ScrollController();
   int? _categoryId;
   int _quantity = 1;
   String? _imageFile;
   String? _manufacturer;
   bool _weightVerified = false;
+  DateTime? _purchaseDate;
   String? _fixedWeightText;
   bool _dirty = false;
   _FormSnapshot? _initialSnapshot;
@@ -99,6 +114,10 @@ class _GearEditScreenState extends ConsumerState<GearEditScreen> {
       _imageFile = g.imageFile;
       _manufacturer = g.manufacturer;
       _weightVerified = g.weightVerified;
+      _purchaseDate = g.purchaseDate;
+      _purchasePriceCtrl.text =
+          g.purchasePrice != null ? g.purchasePrice.toString() : '';
+      _purchaseStoreCtrl.text = g.purchaseStore ?? '';
       if (g.weightVerified && g.weight != null) {
         _fixedWeightText = g.weight.toString();
       }
@@ -106,6 +125,8 @@ class _GearEditScreenState extends ConsumerState<GearEditScreen> {
     _weightCtrl.addListener(_onWeightTextChanged);
     _nameCtrl.addListener(_updateDirty);
     _noteCtrl.addListener(_updateDirty);
+    _purchasePriceCtrl.addListener(_updateDirty);
+    _purchaseStoreCtrl.addListener(_updateDirty);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _initialSnapshot = _captureSnapshot();
       _updateDirty();
@@ -132,6 +153,9 @@ class _GearEditScreenState extends ConsumerState<GearEditScreen> {
       imageFile: _imageFile,
       manufacturer: CampManufacturers.normalize(_manufacturer),
       weightVerified: _weightVerified,
+      purchaseDate: _purchaseDate,
+      purchasePriceText: _purchasePriceCtrl.text.trim(),
+      purchaseStoreText: _purchaseStoreCtrl.text.trim(),
     );
   }
 
@@ -150,6 +174,9 @@ class _GearEditScreenState extends ConsumerState<GearEditScreen> {
     return _nameCtrl.text.trim().isNotEmpty ||
         _noteCtrl.text.trim().isNotEmpty ||
         _weightCtrl.text.trim().isNotEmpty ||
+        _purchasePriceCtrl.text.trim().isNotEmpty ||
+        _purchaseStoreCtrl.text.trim().isNotEmpty ||
+        _purchaseDate != null ||
         (_manufacturer != null && _manufacturer!.isNotEmpty) ||
         _imageFile != null ||
         _quantity != 1 ||
@@ -167,6 +194,8 @@ class _GearEditScreenState extends ConsumerState<GearEditScreen> {
     _noteCtrl.dispose();
     _weightCtrl.removeListener(_onWeightTextChanged);
     _weightCtrl.dispose();
+    _purchasePriceCtrl.dispose();
+    _purchaseStoreCtrl.dispose();
     _scrollCtrl.dispose();
     super.dispose();
   }
@@ -271,6 +300,13 @@ class _GearEditScreenState extends ConsumerState<GearEditScreen> {
     final category = categories.byId(_categoryId ?? -1);
     if (category == null) return;
 
+    final purchasePriceText = _purchasePriceCtrl.text.trim();
+    final purchasePrice =
+        purchasePriceText.isEmpty ? null : int.tryParse(purchasePriceText);
+    final purchaseStoreText = _purchaseStoreCtrl.text.trim();
+    final purchaseStore =
+        purchaseStoreText.isEmpty ? null : purchaseStoreText;
+
     final gear = widget.existing?.copyWith(
           name: _nameCtrl.text.trim(),
           categoryId: category.id!,
@@ -283,8 +319,14 @@ class _GearEditScreenState extends ConsumerState<GearEditScreen> {
           note: _noteCtrl.text.trim().isEmpty ? null : _noteCtrl.text.trim(),
           manufacturer: CampManufacturers.normalize(_manufacturer),
           weightVerified: _weightVerified && _parsedWeight != null,
+          purchaseDate: _purchaseDate,
+          purchasePrice: purchasePrice,
+          purchaseStore: purchaseStore,
           clearImageFile: _imageFile == null,
           clearManufacturer: _manufacturer == null || _manufacturer!.isEmpty,
+          clearPurchaseDate: _purchaseDate == null,
+          clearPurchasePrice: purchasePrice == null,
+          clearPurchaseStore: purchaseStore == null,
         ) ??
         Gear(
           name: _nameCtrl.text.trim(),
@@ -298,6 +340,9 @@ class _GearEditScreenState extends ConsumerState<GearEditScreen> {
           note: _noteCtrl.text.trim().isEmpty ? null : _noteCtrl.text.trim(),
           manufacturer: CampManufacturers.normalize(_manufacturer),
           weightVerified: _weightVerified && _parsedWeight != null,
+          purchaseDate: _purchaseDate,
+          purchasePrice: purchasePrice,
+          purchaseStore: purchaseStore,
         );
 
     final notifier = ref.read(gearProvider.notifier);
@@ -591,6 +636,78 @@ class _GearEditScreenState extends ConsumerState<GearEditScreen> {
                         controller: _noteCtrl,
                         decoration: const InputDecoration(labelText: 'メモ'),
                         maxLines: 3,
+                      ),
+                      const SizedBox(height: 12),
+                      InkWell(
+                        onTap: () async {
+                          final now = DateTime.now();
+                          final picked = await showDatePicker(
+                            context: context,
+                            initialDate: _purchaseDate ?? now,
+                            firstDate: DateTime(1990),
+                            lastDate: DateTime(now.year + 1, 12, 31),
+                          );
+                          if (picked != null) {
+                            _setStateAndDirty(() => _purchaseDate = picked);
+                          }
+                        },
+                        borderRadius: BorderRadius.circular(6),
+                        child: InputDecorator(
+                          decoration: InputDecoration(
+                            labelText: '購入日（任意）',
+                            suffixIcon: _purchaseDate != null
+                                ? IconButton(
+                                    icon: const Icon(Icons.clear),
+                                    onPressed: () => _setStateAndDirty(
+                                        () => _purchaseDate = null),
+                                  )
+                                : const Icon(Icons.calendar_today_outlined),
+                          ),
+                          child: Text(
+                            _purchaseDate != null
+                                ? '${_purchaseDate!.year}/${_purchaseDate!.month.toString().padLeft(2, '0')}/${_purchaseDate!.day.toString().padLeft(2, '0')}'
+                                : '未設定',
+                            style: _purchaseDate != null
+                                ? Theme.of(context).textTheme.bodyLarge
+                                : Theme.of(context)
+                                    .textTheme
+                                    .bodyLarge
+                                    ?.copyWith(
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onSurface
+                                          .withValues(alpha: 0.5),
+                                    ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: _purchasePriceCtrl,
+                        decoration: const InputDecoration(
+                          labelText: '購入金額（円・任意）',
+                          hintText: '例: 12800',
+                          prefixText: '¥ ',
+                        ),
+                        keyboardType: TextInputType.number,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                        ],
+                        validator: (v) {
+                          if (v == null || v.trim().isEmpty) return null;
+                          if (int.tryParse(v.trim()) == null) {
+                            return '整数を入力してください';
+                          }
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: _purchaseStoreCtrl,
+                        decoration: const InputDecoration(
+                          labelText: '購入先（任意）',
+                          hintText: '例: Amazon、公式ストア',
+                        ),
                       ),
                       const SizedBox(height: 12),
                       Row(
