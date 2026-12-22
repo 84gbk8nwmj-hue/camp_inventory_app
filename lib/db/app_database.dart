@@ -3,6 +3,7 @@ import 'package:sqflite/sqflite.dart';
 
 import '../models/category.dart';
 import '../models/gear.dart';
+import '../models/gear_usage.dart';
 import '../models/packing_set.dart';
 
 class AppDatabase {
@@ -38,7 +39,7 @@ class AppDatabase {
 
     return openDatabase(
       path,
-      version: 12, // 11 -> 12
+      version: 13, // 12 -> 13
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
       },
@@ -108,6 +109,10 @@ class AppDatabase {
       await db.execute('ALTER TABLE gear ADD COLUMN purchase_date TEXT');
       await db.execute('ALTER TABLE gear ADD COLUMN purchase_price INTEGER');
       await db.execute('ALTER TABLE gear ADD COLUMN purchase_store TEXT');
+    }
+    if (oldVersion < 13) {
+      // Version 13: 利用履歴テーブル（gear_usage_events, gear_usage_items）を追加
+      await _createV13UsageTables(db);
     }
   }
 
@@ -270,6 +275,44 @@ class AppDatabase {
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
       )
+    ''');
+    await _createV13UsageTables(db);
+  }
+
+  Future<void> _createV13UsageTables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS gear_usage_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        event_uuid TEXT NOT NULL UNIQUE,
+        used_at TEXT NOT NULL,
+        purpose TEXT,
+        location TEXT,
+        note TEXT,
+        packing_set_id INTEGER,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (packing_set_id) REFERENCES packing_set(id) ON DELETE SET NULL
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS gear_usage_items (
+        event_id INTEGER NOT NULL,
+        gear_id INTEGER NOT NULL,
+        PRIMARY KEY (event_id, gear_id),
+        FOREIGN KEY (event_id) REFERENCES gear_usage_events(id) ON DELETE CASCADE,
+        FOREIGN KEY (gear_id) REFERENCES gear(id) ON DELETE CASCADE
+      )
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_gear_usage_items_gear_id
+        ON gear_usage_items(gear_id)
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_gear_usage_events_used_at
+        ON gear_usage_events(used_at)
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_gear_usage_events_packing_set_id
+        ON gear_usage_events(packing_set_id)
     ''');
   }
 
@@ -500,7 +543,15 @@ class AppDatabase {
 
   Future<void> deleteGear(int id) async {
     final db = await database;
-    await db.delete('gear', where: 'id = ?', whereArgs: [id]);
+    await db.transaction((txn) async {
+      await txn.delete('gear', where: 'id = ?', whereArgs: [id]);
+      await txn.rawDelete('''
+        DELETE FROM gear_usage_events
+        WHERE NOT EXISTS (
+          SELECT 1 FROM gear_usage_items WHERE event_id = gear_usage_events.id
+        )
+      ''');
+    });
   }
 
   Future<int> countGearByManufacturer(String manufacturer) async {
@@ -883,6 +934,8 @@ class AppDatabase {
   Future<void> clearAllData() async {
     final db = await database;
     await db.transaction((txn) async {
+      await txn.delete('gear_usage_items');
+      await txn.delete('gear_usage_events');
       await txn.delete('packing_set_item');
       await txn.delete('packing_set');
       await txn.delete('gear');
@@ -892,6 +945,118 @@ class AppDatabase {
         {'key': 'active_packing_set_id', 'value': ''},
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
+    });
+  }
+
+  // --- Gear Usage ---
+
+  Future<List<GearUsageEvent>> getUsageEventsForGear(int gearId) async {
+    final db = await database;
+    final rows = await db.rawQuery('''
+      SELECT e.*
+      FROM gear_usage_events e
+      INNER JOIN gear_usage_items i ON e.id = i.event_id
+      WHERE i.gear_id = ?
+      ORDER BY e.used_at DESC, e.id DESC
+    ''', [gearId]);
+    return rows.map(GearUsageEvent.fromMap).toList();
+  }
+
+  Future<List<GearUsageEvent>> getAllGearUsageEvents() async {
+    final db = await database;
+    final rows = await db.query(
+      'gear_usage_events',
+      orderBy: 'used_at DESC, id DESC',
+    );
+    return rows.map(GearUsageEvent.fromMap).toList();
+  }
+
+  Future<List<GearUsageItem>> getAllGearUsageItems() async {
+    final db = await database;
+    final rows = await db.query('gear_usage_items');
+    return rows.map(GearUsageItem.fromMap).toList();
+  }
+
+  Future<GearUsageEvent?> getGearUsageEventByUuid(String eventUuid) async {
+    final db = await database;
+    final rows = await db.query(
+      'gear_usage_events',
+      where: 'event_uuid = ?',
+      whereArgs: [eventUuid],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return GearUsageEvent.fromMap(rows.first);
+  }
+
+  Future<int> insertSingleGearUsage({
+    required int gearId,
+    required DateTime usedAt,
+    String? purpose,
+    String? location,
+    String? note,
+  }) async {
+    final db = await database;
+    final event = GearUsageEvent(
+      eventUuid: generateUuidV4(),
+      usedAt: usedAt,
+      purpose: purpose,
+      location: location,
+      note: note,
+      createdAt: DateTime.now(),
+    );
+    return db.transaction((txn) async {
+      final eventId = await txn.insert('gear_usage_events', event.toMap());
+      await txn.insert('gear_usage_items', {
+        'event_id': eventId,
+        'gear_id': gearId,
+      });
+      return eventId;
+    });
+  }
+
+  Future<int> insertGearUsageEvent(GearUsageEvent event) async {
+    final db = await database;
+    return db.insert('gear_usage_events', event.toMap());
+  }
+
+  Future<void> insertGearUsageItemIgnore(int eventId, int gearId) async {
+    final db = await database;
+    await db.insert(
+      'gear_usage_items',
+      {'event_id': eventId, 'gear_id': gearId},
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+  }
+
+  Future<void> updateGearUsageEvent(GearUsageEvent event) async {
+    final db = await database;
+    await db.update(
+      'gear_usage_events',
+      event.toMap(),
+      where: 'id = ?',
+      whereArgs: [event.id],
+    );
+  }
+
+  Future<void> deleteGearUsageItemAndOrphanEvent(
+    int eventId,
+    int gearId,
+  ) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.delete(
+        'gear_usage_items',
+        where: 'event_id = ? AND gear_id = ?',
+        whereArgs: [eventId, gearId],
+      );
+      await txn.rawDelete('''
+        DELETE FROM gear_usage_events
+        WHERE id = ?
+          AND NOT EXISTS (
+            SELECT 1 FROM gear_usage_items WHERE event_id = ?
+          )
+      ''', [eventId, eventId]);
     });
   }
 

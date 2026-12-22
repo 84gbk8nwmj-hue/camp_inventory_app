@@ -10,6 +10,7 @@ import 'package:share_plus/share_plus.dart';
 import '../db/app_database.dart';
 import '../models/category.dart';
 import '../models/gear.dart';
+import '../models/gear_usage.dart';
 import '../models/packing_set.dart';
 import 'image_storage_service.dart';
 
@@ -79,6 +80,8 @@ class DataTransferService {
       List<GearCategory> categories,
       List<PackingSet> packingSets,
       Map<int, List<PackingSetItem>> packingItemsBySet,
+      List<GearUsageEvent> gearUsageEvents,
+      List<GearUsageItem> gearUsageItems,
     })
   >
   _loadBackupDataFromDatabase() async {
@@ -107,11 +110,16 @@ class DataTransferService {
       }
     }
 
+    final gearUsageEvents = await _db.getAllGearUsageEvents();
+    final gearUsageItems = await _db.getAllGearUsageItems();
+
     return (
       gear: gear,
       categories: categories,
       packingSets: packingSetsWithPlacements,
       packingItemsBySet: packingItemsBySet,
+      gearUsageEvents: gearUsageEvents,
+      gearUsageItems: gearUsageItems,
     );
   }
 
@@ -120,6 +128,8 @@ class DataTransferService {
     required List<GearCategory> categories,
     required List<PackingSet> packingSets,
     required Map<int, List<PackingSetItem>> packingItemsBySet,
+    List<GearUsageEvent> gearUsageEvents = const [],
+    List<GearUsageItem> gearUsageItems = const [],
   }) {
     return {
       'app': 'camp_inventory_app',
@@ -137,6 +147,8 @@ class DataTransferService {
             },
           )
           .toList(),
+      'gearUsageEvents': gearUsageEvents.map((e) => e.toJson()).toList(),
+      'gearUsageItems': gearUsageItems.map((i) => i.toJson()).toList(),
     };
   }
 
@@ -147,6 +159,8 @@ class DataTransferService {
       categories: data.categories,
       packingSets: data.packingSets,
       packingItemsBySet: data.packingItemsBySet,
+      gearUsageEvents: data.gearUsageEvents,
+      gearUsageItems: data.gearUsageItems,
     );
   }
 
@@ -155,12 +169,16 @@ class DataTransferService {
     required List<GearCategory> categories,
     required List<PackingSet> packingSets,
     required Map<int, List<PackingSetItem>> packingItemsBySet,
+    List<GearUsageEvent> gearUsageEvents = const [],
+    List<GearUsageItem> gearUsageItems = const [],
   }) async {
     final payload = _buildBackupPayload(
       gear: gear,
       categories: categories,
       packingSets: packingSets,
       packingItemsBySet: packingItemsBySet,
+      gearUsageEvents: gearUsageEvents,
+      gearUsageItems: gearUsageItems,
     );
     await _shareJsonFile(payload, 'camp_gear_backup');
   }
@@ -175,6 +193,8 @@ class DataTransferService {
       categories: data.categories,
       packingSets: data.packingSets,
       packingItemsBySet: data.packingItemsBySet,
+      gearUsageEvents: data.gearUsageEvents,
+      gearUsageItems: data.gearUsageItems,
       onBeforeShare: onBeforeShare,
     );
   }
@@ -185,6 +205,8 @@ class DataTransferService {
     required List<GearCategory> categories,
     required List<PackingSet> packingSets,
     required Map<int, List<PackingSetItem>> packingItemsBySet,
+    List<GearUsageEvent> gearUsageEvents = const [],
+    List<GearUsageItem> gearUsageItems = const [],
     void Function()? onBeforeShare,
   }) async {
     await _images.init();
@@ -193,6 +215,8 @@ class DataTransferService {
       categories: categories,
       packingSets: packingSets,
       packingItemsBySet: packingItemsBySet,
+      gearUsageEvents: gearUsageEvents,
+      gearUsageItems: gearUsageItems,
     );
 
     final temp = await getTemporaryDirectory();
@@ -456,9 +480,9 @@ class DataTransferService {
 
     final setsJson = json['packingSets'] as List<dynamic>?;
     final itemsJson = json['packingItems'] as List<dynamic>?;
+    final oldToNewSetId = <int, int>{};
 
     if (setsJson != null && itemsJson != null) {
-      final oldToNewSetId = <int, int>{};
       final oldToNewPlacementId = <int, int>{};
 
       for (final raw in setsJson) {
@@ -538,6 +562,67 @@ class DataTransferService {
         }
         if (gearIds.isNotEmpty) {
           await _db.importPackingSetItems(setId, gearIds);
+        }
+      }
+    }
+
+    // 利用履歴（gearUsageEvents / gearUsageItems）の復元
+    final usageEventsJson = json['gearUsageEvents'] as List<dynamic>?;
+    final usageItemsJson = json['gearUsageItems'] as List<dynamic>?;
+    if (usageEventsJson != null) {
+      final oldToNewEventId = <int, int>{};
+
+      for (final raw in usageEventsJson) {
+        final map = raw as Map<String, dynamic>;
+        final oldEventId = map['id'] as int?;
+        final eventUuid = map['eventUuid'] as String?;
+        if (eventUuid == null || eventUuid.isEmpty) continue;
+
+        final existing = await _db.getGearUsageEventByUuid(eventUuid);
+        if (existing != null && existing.id != null) {
+          // merge 時は既存イベントを上書きせず、その ID を再利用する
+          if (oldEventId != null) {
+            oldToNewEventId[oldEventId] = existing.id!;
+          }
+          continue;
+        }
+
+        final usedAt = DateTime.tryParse(map['usedAt'] as String? ?? '');
+        if (usedAt == null) continue;
+        final createdAt =
+            DateTime.tryParse(map['createdAt'] as String? ?? '') ??
+            DateTime.now();
+        final oldSetId = map['packingSetId'] as int?;
+        final newSetId = oldSetId != null ? oldToNewSetId[oldSetId] : null;
+
+        final newEventId = await _db.insertGearUsageEvent(
+          GearUsageEvent(
+            eventUuid: eventUuid,
+            usedAt: usedAt,
+            purpose: map['purpose'] as String?,
+            location: map['location'] as String?,
+            note: map['note'] as String?,
+            packingSetId: newSetId,
+            createdAt: createdAt,
+          ),
+        );
+        if (oldEventId != null) {
+          oldToNewEventId[oldEventId] = newEventId;
+        }
+      }
+
+      if (usageItemsJson != null) {
+        for (final raw in usageItemsJson) {
+          final map = raw as Map<String, dynamic>;
+          final oldEventId = map['eventId'] as int?;
+          final oldGearId = map['gearId'] as int?;
+          if (oldEventId == null || oldGearId == null) continue;
+
+          final newEventId = oldToNewEventId[oldEventId];
+          final newGearId = oldToNewGearId[oldGearId];
+          if (newEventId == null || newGearId == null) continue;
+
+          await _db.insertGearUsageItemIgnore(newEventId, newGearId);
         }
       }
     }
